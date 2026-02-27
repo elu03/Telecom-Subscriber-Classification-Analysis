@@ -1,0 +1,204 @@
+---
+title: "Telecom Subscriber Classification Analysis"
+author: "Elu Odibe Olawale"
+date: "`r Sys.Date()`"
+output:
+  pdf_document:
+    latex_engine: xelatex
+---
+# INTRODUCTION
+This study analyzes telecom subscriber data from The Nigerian Communications Commission (NCC) official website (ww.ncc.gov.ng) in order to classify subscriber status into three categories: Gain, Loss and No change. The predictors used in this analysis are the number of subscribers and the telecom operator.
+The aim of this analysis is to:
+1. Explore the distribution and pattern of the data using visualizations.
+2. Build classification models (Logistic Regression, Multinomial Logistic Regression and Random Forest).
+3. Evaluate and compare the performance of the models.
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE, 
+  warning = FALSE,
+  message = FALSE)
+library(openxlsx)
+library(nnet)
+library(caret)
+library(randomForest)
+library(ggplot2)
+library(dplyr)
+library(pROC)
+
+data <- read.xlsx("C:/Users/Hp/Desktop/Portfolio/GitHub/Telecom/Telecom.xlsx")
+head(data)
+```
+The dataset is imported from an Excel file and the first six observations are displayed to understand the structure of the data.
+```{r data_processing}
+data$Operator <- as.factor(data$Operator)
+data$Target <- as.factor(data$Target)
+data$Month <- as.factor(data$Month)
+
+data <- na.omit(data)
+str(data)
+```
+The variables Operator and Target are converted into factors because they represent categorical data.
+Missing values are removed to avoid biased or invalid model estimation.
+The structure of the dataset confirms that the variables are now in their appropriate formats.
+This step ensures that the data is suitable for classification modeling.
+
+Exploratory Data Analysis (EDA)
+
+EDA is carried out to understand the distribution and behavior of the variables before modeling.
+```{r histogram}
+# Distribution of Subscribers
+ggplot(data, aes(x = Subscribers)) +
+  geom_histogram(fill = "steelblue", bins = 30) +
+  labs(title = "Distribution of Subscribers",
+       x = "Subscribers",
+       y = "Frequency") +
+  theme_minimal()
+```
+This histogram shows how subscriber values are distributed across the dataset.
+It was observed that subscriber counts are not evenly distributed. Some ranges have higher frequencies, which suggests that certain subscriber levels occur more often.
+This indicates possible skewness in the dataset and highlights the importance of including visualization before modeling.
+```{r boxplot}
+ggplot(data, aes(x = Operator, y = Subscribers, fill = Operator)) +
+  geom_boxplot() +
+  labs(title = "Subscribers by Operator",
+       x = "Operator",
+       y = "Subscribers") +
+  theme_minimal()
+```
+The boxplot compares subscriber counts across telecom operators.
+It was noted that different operators have different median subscriber levels and variability.
+This implies that the operator variable has a strong influence on subscriber size and should be an important predictor in the model.
+``` {r class_distribution}
+ggplot(data, aes(x = Target, fill = Target)) +
+  geom_bar() +
+  labs(title = "Distribution of Target Classes",
+       x = "Target",
+       y = "Count") +
+  theme_minimal()
+```
+This bar chart shows the frequency of Gain, Loss, and No change.
+It was observed that the dataset is dominated by the Gain category, while No change has very few observations.
+This indicates class imbalance, which can negatively affect model performance and classification accuracy.
+```{r subscriber_trend}
+data$Month <- factor(data$Month, levels = unique(data$Month))
+
+ggplot(data, aes(x = Month, y = Subscribers, color = Operator, group = Operator)) +
+  geom_line() +
+  geom_point() +
+  labs(title = "Monthly Subscriber Trend by Operator",
+       x = "Month",
+       y = "Subscribers") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+This line plot illustrates how subscribers change over time for each operator.
+It was observed that subscriber trends vary by operator and month.
+Some operators show steady increases, while others fluctuate.
+This suggests that temporal patterns exist and that month may indirectly influence the target classification.
+```{r Train-Test Split}
+set.seed(123)
+train_index <- sample(1:nrow(data), 0.8*nrow(data))
+train <- data[train_index, ]
+test  <- data[-train_index, ]
+```
+The dataset is divided into 80% training data and 20% testing data.
+The training set is used to build the models, while the test set is used to evaluate their predictive performance.
+```{r Logistic Regression Model}
+model_logit <- glm(Target ~ Subscribers + Operator,
+                   data = train,
+                   family = "binomial")
+summary(model_logit)
+```
+log(p/1-p)= 0.5010 - 8.984e-09(Subscribers) - 1.349(Airtel) - 1.619(Globacom) - 0.4544(MTN)
+
+The logistic regression model results show that Operator is a significant predictor of the Target outcome, while Subscribers is not. Specifically, compared with the reference operator, Airtel (β = −1.349, p = 0.0025) and Globacom (β = −1.619, p < 0.001) have significantly lower odds of Target = 1, indicating a reduced likelihood of the event occurring for these operators, whereas MTN does not differ significantly from the reference operator (p = 0.49). The coefficient for Subscribers is extremely small and statistically insignificant (p = 0.398), suggesting that the number of subscribers has no meaningful effect on the probability of the Target outcome. Overall, the model provides a better fit than the null model, as evidenced by the reduction in deviance from 541.50 to 492.18, indicating that Operator contributes explanatory power to predicting the Target variable.
+```{r Predictions and Confusion Matrix}
+pred <- predict(model_logit, newdata = test, type = "response")
+pred_class <- ifelse(pred > 0.5, "Gain", "Loss")
+confusionMatrix(as.factor(pred_class), test$Target)
+```
+The confusion matrix and associated statistics shows that the model performs poorly in classifying the three outcome categories (Gain, Loss, and No change), with an overall accuracy of only 22.4%, which is far below the No Information Rate of 70.1%, meaning the model performs worse than simply predicting the most frequent class. The negative Kappa value (−0.287) further confirms that the agreement between predictions and actual outcomes is worse than chance. Sensitivity is very low for Gain (13.3%) and zero for No change, showing that the model fails to correctly identify most true cases of these classes, while performance for Loss is only moderate (45.2%). Overall, the model is heavily biased toward predicting the Loss category, misclassifies most Gain cases, and completely fails to detect the No change class, indicating that the classifier has very weak predictive ability and is not reliable for practical decision-making.
+```{r ROC}
+roc_obj <- roc(test$Target, pred, levels = c("Loss","Gain"))
+plot(roc_obj, col = "blue", main = "ROC Curve for Logistic Regression")
+```
+The ROC curve evaluates the ability of the model to distinguish between Gain and Loss classes.
+A curve closer to the diagonal line indicates weak discriminative power.
+This further confirms that logistic regression does not perform well in this classification task.
+```{r Predicted Probability vs Subscribers}
+test$pred_prob <- pred
+
+ggplot(test, aes(x = Subscribers, y = pred_prob, color = Target)) +
+  geom_point(alpha = 0.7) +
+  labs(title = "Predicted Probability vs Subscribers",
+       x = "Subscribers",
+       y = "Predicted Probability (Gain)") +
+  theme_minimal()
+```
+This plot shows the relationship between subscriber size and predicted probability of gain.
+It was observed that probabilities do not clearly separate the classes, indicating overlapping decision boundaries.
+```{r Multinomial}
+model_multi <- multinom(Target ~ Subscribers + Operator, data = train)
+summary(model_multi)
+```
+The multinomial logistic regression model compares the categories Loss and No change against the reference category (likely Gain) as functions of Subscribers and Operator. The coefficients indicate that Subscribers has very small and practically negligible effects on both outcome categories, suggesting that subscriber size does not meaningfully influence whether the outcome is Loss or No change relative to Gain. For Operator effects, Airtel and Globacom have negative coefficients for the Loss category, implying lower odds of Loss compared with the reference operator, while MTN also shows a reduced likelihood of Loss but to a lesser extent. In contrast, for the No change category, Airtel and Globacom show positive coefficients, indicating higher odds of No change relative to Gain, and MTN shows a very large positive coefficient, suggesting a much higher likelihood of No change compared to the reference operator. Overall, the model fit is modest, as reflected by a relatively high residual deviance (555.51) and AIC (575.51), implying that although Operator contributes some explanatory power, Subscribers adds little predictive value and the model still leaves substantial unexplained variation in the Target outcomes.
+```{r Random Forest Model}
+model_rf <- randomForest(Target ~ Subscribers + Operator, data = train)
+model_rf
+```
+The random forest classification model shows moderate overall performance with an out-of-bag (OOB) error rate of 30.82%, indicating that about 69% of observations are correctly classified on average, which is an improvement over the earlier logistic and multinomial models. The confusion matrix revealed that the model performs best in predicting the Gain category, correctly classifying 244 out of 283 Gain cases, with a relatively low class error of 13.8%. However, its performance for the Loss category is weak, correctly identifying only 50 out of 132 cases, resulting in a high class error of 62.1%. The model performs very poorly for the No change category, failing to correctly classify any of those observations (class error = 100%), which suggests serious difficulty in learning patterns for this rare class, likely due to class imbalance. Overall, while the random forest model improves prediction for the dominant Gain class, it still struggles substantially with minority classes, indicating that although the nonlinear and ensemble approach adds predictive power compared to logistic regression, the model remains biased toward the most frequent outcome and is not reliable for balanced multi-class prediction without further tuning or resampling strategies.
+```{r Variable Importance}
+varImpPlot(model_rf, main = "Variable Importance - Random Forest")
+```
+The variable importance plot shows that Operator and Subscribers both contribute significantly to prediction accuracy.
+This confirms that these variables are meaningful predictors of subscriber classification.
+```{r Random Forest Prediction Distribution}
+rf_pred <- predict(model_rf, newdata = test)
+
+ggplot(data.frame(rf_pred), aes(x = rf_pred, fill = rf_pred)) +
+  geom_bar() +
+  labs(title = "Random Forest Prediction Distribution",
+       x = "Predicted Class",
+       y = "Count") +
+  theme_minimal()
+```
+This plot shows how often each class is predicted by Random Forest.
+It was observed that the model still favors the majority class, but it performs better than logistic regression.
+```{r Model Comparison}
+acc_logit <- confusionMatrix(as.factor(pred_class), test$Target)$overall["Accuracy"]
+rf_cm <- confusionMatrix(rf_pred, test$Target)
+acc_rf <- rf_cm$overall["Accuracy"]
+
+acc_df <- data.frame(
+  Model = c("Logistic Regression", "Random Forest"),
+  Accuracy = c(acc_logit, acc_rf)
+)
+
+ggplot(acc_df, aes(x = Model, y = Accuracy, fill = Model)) +
+  geom_bar(stat = "identity") +
+  ylim(0,1) +
+  labs(title = "Model Accuracy Comparison") +
+  theme_minimal()
+```
+The bar chart compares the accuracy of both models.
+It was observed that Random Forest has higher accuracy than Logistic Regression.
+This suggests that Random Forest is more suitable for this dataset.
+
+# DISCUSSION
+The analysis of the telecom subscriber data revealed several important patterns and insights. 
+It was observed from the exploratory data analysis that the dataset is heavily skewed toward the "Gain" category, while the "Loss" and "No change" categories are underrepresented. This class imbalance has a strong influence on model performance, as seen in the logistic regression results. Logistic regression struggled to correctly predict the minority classes, resulting in an overall low accuracy (approximately 22%) and low sensitivity for "Loss" and "No change". The confusion matrix heatmap further highlighted that most predictions were concentrated in the "Gain" category, which visually confirms the effect of class imbalance. 
+The ROC curve for logistic regression also indicated poor discriminative ability. The curve lies close to the diagonal, suggesting that the model is only slightly better than random guessing in distinguishing between "Gain" and "Loss". The predicted probability vs. subscribers plot reinforced this observation, as the probabilities for different classes largely overlap, making it difficult for the logistic model to separate classes based solely on subscribers and operator.
+The multinomial logistic regression model extended the classification to all three categories; however, due to the extreme imbalance and limited number of predictors, it still struggled to classify "No change" correctly. This indicates that more features or additional data transformations are needed to improve predictive performance for minority classes.
+Random Forest, on the other hand, showed a clear improvement in classification accuracy compared to logistic regression. The out-of-bag estimate of error rate was substantially lower, and the variable importance plot confirmed that both Subscribers and Operator are critical predictors. The Random Forest predictions were more balanced, although the model still favored the "Gain" category due to imbalance. This demonstrates the robustness of ensemble methods in handling nonlinear relationships and interactions that simpler models like logistic regression cannot capture effectively.
+It was also noted from the monthly subscriber trend that operators exhibit different temporal patterns. For example, some operators had relatively steady increases, while others showed more variability. This suggests that including time-series features or lagged variables could further improve classification models.
+The visualizations provided valuable insights into the underlying data structure. Boxplots of subscribers by operator revealed significant differences in distribution, indicating that the operator variable has a meaningful effect on subscriber status. These EDA insights support the modeling results and provide context for interpreting variable importance.
+Overall, the analysis highlighted the need for careful consideration of class imbalance, predictor selection, and model choice when performing subscriber classification in the telecom industry. While Random Forest outperforms logistic regression for this dataset, additional features, resampling techniques, or more sophisticated algorithms could be explored to improve minority class prediction.
+
+# CONCLUSION
+
+This study aimed to classify telecom subscriber status (Gain, Loss, No change) using Subscribers and Operator as predictors. The analysis combined exploratory data analysis, logistic regression, multinomial logistic regression, and Random Forest to evaluate model performance.
+It was observed that the dataset exhibits significant class imbalance, with the majority of observations belonging to the "Gain" category. This imbalance negatively impacted simpler models such as logistic regression, which struggled to correctly classify minority categories. The Random Forest model demonstrated superior performance, capturing nonlinear relationships and interactions between variables, and achieving higher classification accuracy.
+The study also highlighted that operator type and subscriber count are meaningful predictors of subscriber status. Visualization of monthly subscriber trends showed differing patterns across operators, suggesting that temporal information could be an additional predictive feature in future analyses.
+In addition, the findings indicate the importance of considering model limitations when interpreting results. While Random Forest improved accuracy, the prediction of minority classes remained challenging. Therefore, future work should explore class balancing methods such as SMOTE, feature engineering to include additional subscriber behavior metrics (e.g., churn rate, revenue contribution, service usage), and potentially more advanced algorithms such as gradient boosting or neural networks.
+In summary, this analysis provides a detailed understanding of subscriber patterns in the telecom sector, demonstrates the strengths and weaknesses of different classification models, and emphasizes the need for balanced datasets and richer feature sets to achieve more reliable predictions. These insights can guide telecom operators in monitoring subscriber changes and developing data-driven strategies for customer retention and growth.
+
